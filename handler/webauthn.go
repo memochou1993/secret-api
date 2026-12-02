@@ -76,7 +76,9 @@ func FinishRegistration(c echo.Context) error {
 	}
 
 	user := &database.User{}
-	database.DB().Where(&database.User{ID: userID}).First(user)
+	if err := database.DB().Where(&database.User{ID: userID}).First(user).Error; err != nil {
+		return echo.NewHTTPError(http.StatusNotFound, "User not found")
+	}
 
 	credential, err := wa.FinishRegistration(user, *sessionData, c.Request())
 	if err != nil {
@@ -93,7 +95,9 @@ func FinishRegistration(c echo.Context) error {
 		Flags:           uint8(credential.Flags.ProtocolValue()),
 		UserID:          user.ID,
 	}
-	database.DB().Create(&dbCred)
+	if err := database.DB().Create(&dbCred).Error; err != nil {
+		return internalError(c, err)
+	}
 
 	sessionMu.Lock()
 	delete(sessionStore, fmt.Sprintf("reg_%d", userID))

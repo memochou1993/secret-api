@@ -2,60 +2,84 @@ package handler
 
 import (
 	"errors"
+	"net/http"
+
 	"github.com/golang-jwt/jwt"
 	"github.com/labstack/echo/v4"
 	"github.com/memochou1993/secret-api/database"
 	"github.com/memochou1993/secret-api/util"
 	"gorm.io/gorm"
-	"net/http"
 )
 
+// UserRequest lists the only fields a client may set on a user. Binding to
+// this instead of database.User keeps id and timestamps out of client control.
+type UserRequest struct {
+	Email    string `json:"email" validate:"required,email"`
+	Password string `json:"password" validate:"required,min=8"`
+}
+
+func bindUserRequest(c echo.Context) (*UserRequest, error) {
+	req := &UserRequest{}
+	if err := c.Bind(req); err != nil {
+		return nil, err
+	}
+	req.Email = util.NormalizeEmail(req.Email)
+	if err := c.Validate(req); err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
 func CreateUser(c echo.Context) error {
-	data := &database.User{}
-	if err := c.Bind(data); err != nil {
+	req, err := bindUserRequest(c)
+	if err != nil {
 		return err
 	}
-	if err := c.Validate(data); err != nil {
-		return err
-	}
-	tx := database.DB().Where(&database.User{Email: data.Email}).First(&database.User{})
-	if !errors.Is(tx.Error, gorm.ErrRecordNotFound) {
+	tx := database.DB().Where(&database.User{Email: req.Email}).First(&database.User{})
+	if tx.Error == nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{
 			"message": "The email has already been taken",
 		})
 	}
-	hash, err := util.HashPassword(data.Password)
-	if err != nil {
-		return err
+	if !errors.Is(tx.Error, gorm.ErrRecordNotFound) {
+		return internalError(c, tx.Error)
 	}
-	data.Password = hash
-	database.DB().Create(data)
+	hash, err := util.HashPassword(req.Password)
+	if err != nil {
+		return internalError(c, err)
+	}
+	user := &database.User{Email: req.Email, Password: hash}
+	if err := database.DB().Create(user).Error; err != nil {
+		return internalError(c, err)
+	}
 	return c.JSON(http.StatusCreated, nil)
 }
 
 func UpdateUser(c echo.Context) error {
 	userID := c.Get("user").(*jwt.Token).Claims.(*TokenClaims).UserID
-	data := &database.User{}
-	if err := c.Bind(data); err != nil {
+	req, err := bindUserRequest(c)
+	if err != nil {
 		return err
 	}
-	if err := c.Validate(data); err != nil {
-		return err
-	}
-	user := &database.User{}
-	tx := database.DB().Where(&database.User{Email: data.Email}).First(user)
-	if !errors.Is(tx.Error, gorm.ErrRecordNotFound) && user.ID != userID {
+	existing := &database.User{}
+	tx := database.DB().Where(&database.User{Email: req.Email}).First(existing)
+	if tx.Error == nil && existing.ID != userID {
 		return c.JSON(http.StatusBadRequest, echo.Map{
 			"message": "The email has already been taken",
 		})
 	}
-	if data.Password != "" {
-		hash, err := util.HashPassword(data.Password)
-		if err != nil {
-			return err
-		}
-		data.Password = hash
+	if tx.Error != nil && !errors.Is(tx.Error, gorm.ErrRecordNotFound) {
+		return internalError(c, tx.Error)
 	}
-	database.DB().Where(&database.User{ID: userID}).Updates(data)
+	hash, err := util.HashPassword(req.Password)
+	if err != nil {
+		return internalError(c, err)
+	}
+	tx = database.DB().Model(&database.User{}).
+		Where("id = ?", userID).
+		Updates(database.User{Email: req.Email, Password: hash})
+	if tx.Error != nil {
+		return internalError(c, tx.Error)
+	}
 	return c.JSON(http.StatusOK, nil)
 }
