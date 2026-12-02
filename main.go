@@ -15,6 +15,10 @@ import (
 	"github.com/memochou1993/secret-api/handler"
 )
 
+// minJWTSecretLength rejects secrets short enough to be brute-forced offline
+// from a single token. Use a randomly generated value; 32+ is recommended.
+const minJWTSecretLength = 16
+
 func init() {
 	verifyEnv()
 	database.Init()
@@ -73,5 +77,8 @@ func verifyEnv() {
 		if os.Getenv(key) == "" {
 			log.Fatalf("env %s is required", key)
 		}
+	}
+	if len(os.Getenv("JWT_SECRET")) < minJWTSecretLength {
+		log.Fatalf("env JWT_SECRET must be at least %d characters", minJWTSecretLength)
 	}
 }
