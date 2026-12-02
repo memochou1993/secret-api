@@ -1,4 +1,4 @@
-version: "3"
+version: "3.8"
 
 services:
   app:
@@ -11,3 +11,12 @@ services:
       - .env
     ports:
       - "127.0.0.1:${APP_PORT}:${APP_PORT}"
+    networks:
+      - laradock
+
+# The database runs in Laradock's MySQL container; join its network so that
+# DB_HOST=mysql resolves without a manual `docker network connect`.
+networks:
+  laradock:
+    external: true
+    name: laradock_backend
