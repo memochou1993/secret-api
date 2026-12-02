@@ -31,19 +31,23 @@ func CreateToken(c echo.Context) error {
 	if err := c.Validate(req); err != nil {
 		return err
 	}
-	if err := loginLimiter.allowLogin(c.RealIP(), req.Email); err != nil {
+	email := util.NormalizeEmail(req.Email)
+	if err := loginLimiter.allowLogin(c.RealIP(), email); err != nil {
 		return err
 	}
 	user := &database.User{}
-	tx := database.DB().Where(&database.User{Email: req.Email}).First(user)
+	tx := database.DB().Where(&database.User{Email: email}).First(user)
 	if errors.Is(tx.Error, gorm.ErrRecordNotFound) {
 		return echo.ErrUnauthorized
 	}
+	if tx.Error != nil {
+		return internalError(c, tx.Error)
+	}
 	if !util.CheckPassword(req.Password, user.Password) {
-		loginLimiter.recordFailure(req.Email)
+		loginLimiter.recordFailure(email)
 		return echo.ErrUnauthorized
 	}
-	loginLimiter.recordSuccess(req.Email)
+	loginLimiter.recordSuccess(email)
 	ttl, err := strconv.Atoi(os.Getenv("JWT_TTL"))
 	if err != nil {
 		return err
@@ -60,4 +64,11 @@ func CreateToken(c echo.Context) error {
 	return c.JSON(http.StatusOK, echo.Map{
 		"token": token,
 	})
+}
+
+// internalError logs the underlying error and returns a generic 500 so that
+// database details are never sent to the client.
+func internalError(c echo.Context, err error) error {
+	c.Logger().Error(err)
+	return echo.ErrInternalServerError
 }
